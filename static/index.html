@@ -1,0 +1,258 @@
+<!-- static/index.html -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Muhammad Imran shah — Tasks</title>
+  <style>
+    :root{
+      --bg:#f4f7fb; --card:#fff; --accent:#2563eb; --muted:#6b7280;
+    }
+    body{font-family:Inter,system-ui,Segoe UI,Roboto; background:var(--bg); margin:0; padding:28px; display:flex; justify-content:center;}
+    .wrap{width:100%;max-width:920px; display:grid; grid-template-columns:360px 1fr; gap:20px;}
+    .card{background:var(--card); padding:18px; border-radius:12px; box-shadow:0 8px 30px rgba(16,24,40,0.06);}
+    h2{margin:0 0 12px 0;}
+    .profile .row{margin-bottom:10px; color:var(--muted);}
+    .skills{margin-top:6px; color:#111827; font-weight:600;}
+    input[type="text"], textarea{width:100%; padding:10px 12px; border-radius:8px; border:1px solid #e5e7eb;}
+    button{background:var(--accent); color:white; border:none; padding:8px 12px; border-radius:8px; cursor:pointer;}
+    .task-input{display:flex; gap:8px; margin-bottom:12px;}
+    .task-list{display:flex; flex-direction:column; gap:10px; max-height:60vh; overflow:auto;}
+    .task{display:flex; justify-content:space-between; align-items:center; padding:10px; border-radius:10px; border:1px solid #eef2ff; background:#fbfdff; cursor:grab;}
+    .task.done{opacity:0.6; text-decoration:line-through;}
+    .task .left{display:flex; gap:10px; align-items:center;}
+    .small{font-size:13px;color:var(--muted);}
+    .btn-link{background:transparent;color:var(--accent);border:none;cursor:pointer;font-weight:600;}
+    .controls{display:flex;gap:8px; align-items:center;}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- Profile column -->
+    <div class="card profile">
+      <h2>Profile</h2>
+      <div class="row"><strong id="name">Loading...</strong></div>
+      <div class="row small" id="degree"> </div>
+      <div class="row small" id="university"></div>
+      <div class="row skills" id="skills"></div>
+
+      <hr/>
+
+      <h3>Edit profile</h3>
+      <div style="margin-bottom:8px;">
+        <label class="small">Name</label>
+        <input id="in_name" type="text"/>
+      </div>
+      <div style="margin-bottom:8px;">
+        <label class="small">Degree</label>
+        <input id="in_degree" type="text"/>
+      </div>
+      <div style="margin-bottom:8px;">
+        <label class="small">University</label>
+        <input id="in_university" type="text"/>
+      </div>
+      <div style="margin-bottom:8px;">
+        <label class="small">Skills (comma separated)</label>
+        <input id="in_skills" type="text"/>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button id="saveProfile">Save</button>
+        <button id="refreshProfile" class="btn-link">Refresh</button>
+      </div>
+    </div>
+
+    <!-- Tasks column -->
+    <div class="card">
+      <h2>Tasks</h2>
+
+      <div class="task-input">
+        <input id="taskText" type="text" placeholder="Add new task..."/>
+        <button id="addTask">Add</button>
+      </div>
+
+      <div style="display:flex; gap:10px; margin-bottom:8px;">
+        <input id="search" type="text" placeholder="Search tasks..." style="flex:1; padding:10px; border-radius:8px; border:1px solid #e5e7eb;"/>
+        <button id="clearDone" class="btn-link">Clear done</button>
+      </div>
+
+      <div class="task-list" id="taskList"></div>
+
+      <div style="margin-top:12px;" class="small">Drag tasks to reorder. Data saved automatically on the server (SQLite).</div>
+    </div>
+  </div>
+
+<script>
+const apiBase = "/api";
+
+async function api(path, method='GET', body=null){
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if(body) opts.body = JSON.stringify(body);
+  const res = await fetch(apiBase + path, opts);
+  if(!res.ok){
+    const t = await res.json().catch(()=>({}));
+    throw new Error(t.error || ('HTTP ' + res.status));
+  }
+  return res.json();
+}
+
+// --- Profile ---
+async function loadProfile(){
+  try{
+    const u = await api('/user');
+    document.getElementById('name').textContent = u.name;
+    document.getElementById('degree').textContent = u.degree;
+    document.getElementById('university').textContent = u.university;
+    document.getElementById('skills').textContent = u.skills;
+    document.getElementById('in_name').value = u.name;
+    document.getElementById('in_degree').value = u.degree || '';
+    document.getElementById('in_university').value = u.university || '';
+    document.getElementById('in_skills').value = u.skills || '';
+  }catch(err){
+    console.error(err);
+    alert("Failed to load profile: " + err.message);
+  }
+}
+document.getElementById('saveProfile').addEventListener('click', async ()=>{
+  try{
+    const payload = {
+      name: document.getElementById('in_name').value.trim(),
+      degree: document.getElementById('in_degree').value.trim(),
+      university: document.getElementById('in_university').value.trim(),
+      skills: document.getElementById('in_skills').value.trim()
+    };
+    await api('/user', 'PUT', payload);
+    await loadProfile();
+    alert("Profile saved");
+  }catch(err){ alert(err.message); }
+});
+document.getElementById('refreshProfile').addEventListener('click', loadProfile);
+
+// --- Tasks ---
+let tasks = [];
+
+async function loadTasks(){
+  tasks = await api('/tasks');
+  renderTasks();
+}
+
+function renderTasks(filter=''){
+  const list = document.getElementById('taskList');
+  list.innerHTML = '';
+  (tasks || []).filter(t => t.text.toLowerCase().includes(filter.toLowerCase()))
+    .forEach(t=>{
+      const el = document.createElement('div');
+      el.className = 'task' + (t.done ? ' done' : '');
+      el.draggable = true;
+      el.dataset.id = t.id;
+
+      // drag handlers
+      el.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/plain', t.id);
+      });
+      el.addEventListener('dragover', (e) => e.preventDefault());
+      el.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        const fromId = parseInt(e.dataTransfer.getData('text/plain'));
+        const toId = t.id;
+        await reorderOnServer(fromId, toId);
+        await loadTasks();
+      });
+
+      const left = document.createElement('div');
+      left.className = 'left';
+      left.style.display = 'flex';
+      left.style.alignItems = 'center';
+      left.style.gap = '10px';
+
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = t.done;
+      chk.addEventListener('change', async () => {
+        await api('/tasks/' + t.id, 'PUT', { done: chk.checked });
+        await loadTasks();
+      });
+
+      const span = document.createElement('span');
+      span.textContent = t.text;
+      span.style.cursor = 'pointer';
+      span.addEventListener('dblclick', async () => {
+        const newText = prompt("Edit task text:", t.text);
+        if(newText !== null && newText.trim() !== ''){
+          await api('/tasks/' + t.id, 'PUT', { text: newText.trim() });
+          await loadTasks();
+        }
+      });
+
+      left.appendChild(chk);
+      left.appendChild(span);
+
+      const controls = document.createElement('div');
+      controls.className = 'controls';
+
+      const del = document.createElement('button');
+      del.textContent = '✕';
+      del.style.background='transparent';
+      del.style.border='none';
+      del.style.color='#ef4444';
+      del.style.cursor='pointer';
+      del.addEventListener('click', async () => {
+        if(!confirm('Delete this task?')) return;
+        await api('/tasks/' + t.id, 'DELETE');
+        await loadTasks();
+      });
+
+      controls.appendChild(del);
+
+      el.appendChild(left);
+      el.appendChild(controls);
+      list.appendChild(el);
+    });
+}
+
+document.getElementById('addTask').addEventListener('click', async ()=>{
+  const txt = document.getElementById('taskText').value.trim();
+  if(!txt) return;
+  await api('/tasks', 'POST', { text: txt });
+  document.getElementById('taskText').value = '';
+  await loadTasks();
+});
+
+document.getElementById('taskText').addEventListener('keydown', (e)=>{
+  if(e.key === 'Enter') document.getElementById('addTask').click();
+});
+
+document.getElementById('search').addEventListener('input', (e)=>{
+  renderTasks(e.target.value);
+});
+
+document.getElementById('clearDone').addEventListener('click', async ()=>{
+  const doneIds = tasks.filter(t=>t.done).map(t=>t.id);
+  if(doneIds.length === 0){ alert('No done tasks'); return; }
+  if(!confirm(`Delete ${doneIds.length} done task(s)?`)) return;
+  for(const id of doneIds){
+    await api('/tasks/' + id, 'DELETE');
+  }
+  await loadTasks();
+});
+
+// helper to reorder on server - swaps positions of fromId and toId
+async function reorderOnServer(fromId, toId){
+  // compute new order array by swapping indexes
+  const ids = tasks.map(t => t.id);
+  const fromIndex = ids.indexOf(fromId);
+  const toIndex = ids.indexOf(toId);
+  if(fromIndex === -1 || toIndex === -1) return;
+  // remove and insert
+  ids.splice(fromIndex, 1);
+  ids.splice(toIndex, 0, fromId);
+  await api('/tasks/reorder', 'POST', { order: ids });
+}
+
+(async ()=>{
+  await loadProfile();
+  await loadTasks();
+})();
+</script>
+</body>
+</html>
